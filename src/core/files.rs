@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::io;
-use std::process::Command;
 
 /// Reads all directory names in the given path and returns them as a Vector of Strings.
 /// 
@@ -173,16 +172,54 @@ pub fn create_recursive_dirs(base_path: &Path, ids: &[String], names: &[String],
     Ok(current_path)
 }
 
-/// Checks if the given path is a git repository.
-pub fn check_repo(path: &Path) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .arg("rev-parse")
-        .arg("--is-inside-work-tree")
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
+/// Parses a task file name of the form `t<digits>_task.md` and returns the number.
+fn parse_task_number(file_name: &str) -> Option<u32> {
+    let digits = file_name.strip_prefix('t')?.strip_suffix("_task.md")?;
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u32>().ok()
+}
+
+/// Returns the highest number among the `t<N>_task.md` files in `dir`, or 0 if there are none.
+pub fn next_task_number(dir: &Path) -> io::Result<u32> {
+    let mut max_num = 0;
+
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if let Some(name) = entry.file_name().to_str() {
+            if let Some(num) = parse_task_number(name) {
+                if num > max_num {
+                    max_num = num;
+                }
+            }
+        }
+    }
+
+    Ok(max_num)
+}
+
+/// Creates `count` empty task files `t<N>_task.md` in `dir`, numbered after the highest existing one.
+///
+/// The directory is created if it does not exist. With `count` 0, only the directory is created.
+/// Files are created with `create_new`, so an existing file is never overwritten.
+///
+/// For example, with `t001_task.md` present, `count=2`, `width=3`
+/// => creates `t002_task.md` and `t003_task.md`.
+pub fn create_task_files(dir: &Path, count: usize, width: usize) -> io::Result<Vec<PathBuf>> {
+    fs::create_dir_all(dir)?;
+
+    let start = next_task_number(dir)?;
+    let mut created = Vec::with_capacity(count);
+
+    for offset in 1..=count {
+        let number = start + offset as u32;
+        let path = dir.join(format!("t{:0width$}_task.md", number, width = width));
+        fs::File::create_new(&path)?;
+        created.push(path);
+    }
+
+    Ok(created)
 }
 
 #[cfg(test)]
@@ -348,5 +385,67 @@ mod tests {
         let final_path2 = create_recursive_dirs(root, &ids, &names, 3).unwrap();
         assert_eq!(final_path2, root.join("s007_one/m002_two"));
         assert!(final_path2.exists());
+    }
+
+    #[test]
+    fn test_parse_task_number() {
+        assert_eq!(parse_task_number("t001_task.md"), Some(1));
+        assert_eq!(parse_task_number("t12_task.md"), Some(12));
+        assert_eq!(parse_task_number("t_task.md"), None);
+        assert_eq!(parse_task_number("t001_task.txt"), None);
+        assert_eq!(parse_task_number("x001_task.md"), None);
+        assert_eq!(parse_task_number("t0a1_task.md"), None);
+    }
+
+    #[test]
+    fn test_next_task_number() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+
+        // Empty directory starts at 0
+        assert_eq!(next_task_number(root).unwrap(), 0);
+
+        // Highest existing number is used, unrelated files are ignored
+        fs::write(root.join("t001_task.md"), "").unwrap();
+        fs::write(root.join("t007_task.md"), "").unwrap();
+        fs::write(root.join("notes.md"), "").unwrap();
+        assert_eq!(next_task_number(root).unwrap(), 7);
+    }
+
+    #[test]
+    fn test_create_task_files() {
+        let dir = tempdir().unwrap();
+        let module_dir = dir.path().join("tasks/i01_my_idea/si01_my_subidea");
+
+        // Zero tasks: directory is created, no files
+        let none = create_task_files(&module_dir, 0, 3).unwrap();
+        assert!(none.is_empty());
+        assert!(module_dir.is_dir());
+        assert_eq!(list_dir_names(&module_dir).unwrap().len(), 0);
+
+        // First batch starts at t001
+        let first = create_task_files(&module_dir, 1, 3).unwrap();
+        assert_eq!(first, vec![module_dir.join("t001_task.md")]);
+        assert!(module_dir.join("t001_task.md").is_file());
+
+        // Next batch continues after the existing t001
+        let second = create_task_files(&module_dir, 3, 3).unwrap();
+        assert_eq!(
+            second,
+            vec![
+                module_dir.join("t002_task.md"),
+                module_dir.join("t003_task.md"),
+                module_dir.join("t004_task.md"),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_create_task_files_width() {
+        let dir = tempdir().unwrap();
+        let module_dir = dir.path().join("m");
+
+        let created = create_task_files(&module_dir, 2, 2).unwrap();
+        assert_eq!(created, vec![module_dir.join("t01_task.md"), module_dir.join("t02_task.md")]);
     }
 }

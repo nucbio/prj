@@ -1,4 +1,5 @@
 use clap::{Parser, Subcommand};
+use std::process;
 mod commands;
 mod core;
 
@@ -24,6 +25,10 @@ enum Commands {
         /// Path to the project directory containing project.toml
         #[arg(short, long)]
         project_path: Option<String>,
+
+        /// Number of task files to create in the module's tasks directory (0 creates none)
+        #[arg(short = 't', long, default_value_t = 1)]
+        tasks: usize,
     },
 }
 
@@ -31,8 +36,16 @@ fn main() {
     let cli = Cli::parse();
 
     match &cli.command {
-        Commands::Init { name, project_path } => {
-            init_command(name.clone(), project_path.clone());
+        Commands::Init { name, project_path, tasks } => {
+            match init_command(name.clone(), project_path.clone(), *tasks) {
+                Ok((final_path, _module_path)) => {
+                    println!("Successfully initialized directory structure at: {:?}", final_path);
+                }
+                Err(e) => {
+                    eprintln!("Error: {}", e);
+                    process::exit(1);
+                }
+            }
         }
     }
 }

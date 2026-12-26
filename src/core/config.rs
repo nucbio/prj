@@ -1,6 +1,9 @@
 use serde::Deserialize;
 use std::fs;
 
+/// Default zero-padding width for task file numbers (`t001_task.md`).
+pub const DEFAULT_TASK_PAD_WIDTH: usize = 3;
+
 #[derive(Debug, Deserialize)]
 #[serde(from = "RawProjectConfig")]
 pub struct ProjectConfig {
@@ -9,6 +12,8 @@ pub struct ProjectConfig {
     pub prefixes: Vec<String>,
     pub base_module_path: String,
     pub pad_width: usize,
+    pub task_pad_width: usize,
+    pub sources: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -16,6 +21,10 @@ struct RawProjectConfig {
     structure: String,
     #[serde(alias = "padWidth")]
     pad_width: Option<usize>,
+    #[serde(alias = "taskPadWidth")]
+    task_pad_width: Option<usize>,
+    #[serde(default)]
+    sources: Vec<String>,
 }
 
 impl From<RawProjectConfig> for ProjectConfig {
@@ -31,7 +40,7 @@ impl From<RawProjectConfig> for ProjectConfig {
                 prefixes.push(part[..idx].to_string());
             }
         }
-
+        
         // Find the base path (all segments before the first '*' occurs)
         let mut base_parts = Vec::new();
         for part in &parts {
@@ -41,7 +50,7 @@ impl From<RawProjectConfig> for ProjectConfig {
             base_parts.push(*part);
         }
         let base_module_path = base_parts.join("/");
-
+        
         // If any id is not empty and pad_width is not set, default pad_width to 2.
         let has_non_empty_prefix = prefixes.iter().any(|p| !p.is_empty());
         let pad_width = match raw.pad_width {
@@ -49,20 +58,20 @@ impl From<RawProjectConfig> for ProjectConfig {
             None if has_non_empty_prefix => 2,
             None => 0,
         };
-
+        
+        // Task file padding: use the config value if set, otherwise the default.
+        let task_pad_width = raw.task_pad_width.unwrap_or(DEFAULT_TASK_PAD_WIDTH);
+        
         ProjectConfig {
             repo_name,
             levels,
             prefixes,
             base_module_path,
             pad_width,
+            task_pad_width,
+            sources: raw.sources,
         }
     }
-}
-
-pub fn read_config() {
-    println!("Core: Reading configuration...");
-    // here is a body of function
 }
 
 pub fn read_project_config(path: &str) -> Result<ProjectConfig, Box<dyn std::error::Error>> {
@@ -121,5 +130,20 @@ mod tests {
         // Explicit pad_width is kept, even when prefixes are non-empty
         let config3: ProjectConfig = toml::from_str("structure = \"repo/i*\"\npad_width = 5").unwrap();
         assert_eq!(config3.pad_width, 5);
+    }
+
+    #[test]
+    fn test_task_pad_width_default_and_override() {
+        // Not set: default to 3
+        let config: ProjectConfig = toml::from_str("structure = \"repo/i*/si*\"").unwrap();
+        assert_eq!(config.task_pad_width, 3);
+
+        // Set with the camelCase alias
+        let config2: ProjectConfig = toml::from_str("structure = \"repo/i*\"\ntaskPadWidth = 5").unwrap();
+        assert_eq!(config2.task_pad_width, 5);
+
+        // Set with the snake_case field name
+        let config3: ProjectConfig = toml::from_str("structure = \"repo/i*\"\ntask_pad_width = 2").unwrap();
+        assert_eq!(config3.task_pad_width, 2);
     }
 }
